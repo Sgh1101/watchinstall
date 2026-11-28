@@ -7,6 +7,10 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sgh1101.watchinstall.adb.FoundService
+import com.sgh1101.watchinstall.bt.BtWatch
+import com.sgh1101.watchinstall.bt.HelperInfo
+import com.sgh1101.watchinstall.bt.Protocol
+import com.sgh1101.watchinstall.bt.WearLink
 import com.sgh1101.watchinstall.adb.WatchAdb
 import com.sgh1101.watchinstall.adb.WatchDiscovery
 import com.sgh1101.watchinstall.install.ApkFile
@@ -21,8 +25,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -45,6 +51,8 @@ sealed interface InstallState {
     data object Idle : InstallState
     data class Uploading(val progress: Float) : InstallState
     data object Installing : InstallState
+    /** 블루투스 설치: 시계 화면에서 사용자가 "설치" 를 눌러야 함 */
+    data object WaitingConfirm : InstallState
     data class Succeeded(val appName: String) : InstallState
     data class Failed(val title: String, val detail: String?, val raw: String?) : InstallState
 }
@@ -58,6 +66,9 @@ data class AddressDialog(
     enum class Mode { PAIR, CONNECT }
 }
 
+/** 시계로 APK 를 보내는 방법 */
+enum class Transport { WIFI, BLUETOOTH }
+
 data class UiState(
     val discovering: Boolean = false,
     val services: List<FoundService> = emptyList(),
@@ -69,18 +80,37 @@ data class UiState(
     val apkLoading: Boolean = false,
     val apkError: String? = null,
     val install: InstallState = InstallState.Idle,
+    /** 마지막 설치에 쓴 방법 (설치 후 "시계에서 실행" 에 같은 방법을 쓴다) */
+    val lastVia: Transport? = null,
+    // ---- 블루투스
+    val btWatches: List<BtWatch> = emptyList(),
+    val btUnavailable: String? = null,
+    val btInfo: Map<String, HelperInfo> = emptyMap(),
+    val helperBusy: Boolean = false,
+    val helperMessage: String? = null,
 ) {
     val pairingServices get() = services.filter { it.kind == FoundService.Kind.PAIRING }
     val connectServices get() = services.filter { it.kind == FoundService.Kind.CONNECT }
     val isConnected get() = connection is ConnectionState.Connected
-    val canInstall get() = isConnected && apk != null &&
-        install !is InstallState.Uploading && install !is InstallState.Installing
+    val installing get() = install is InstallState.Uploading || install is InstallState.Installing ||
+        install is InstallState.WaitingConfirm
+
+    /** 블루투스로 설치할 시계: 도우미가 있는 시계 중 블루투스로 가까이 연결된 것 우선 (목록이 그 순서로 정렬됨) */
+    val btTarget get() = btWatches.firstOrNull { it.hasHelper }
+    val canInstallBt get() = btTarget != null && apk != null && !installing
+    val canInstallWifi get() = isConnected && apk != null && !installing
+
+    /** minSdk 경고에 쓸 시계 API 레벨 */
+    val watchSdk get() = (connection as? ConnectionState.Connected)?.info?.sdk
+        ?: btTarget?.let { btInfo[it.nodeId]?.sdk }
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("watchinstall", Context.MODE_PRIVATE)
     private val discovery = WatchDiscovery(app)
+    private val wear = WearLink(app)
+    private var btPollJob: Job? = null
 
     private val _state = MutableStateFlow(UiState(pairedBefore = prefs.getBoolean(KEY_PAIRED, false)))
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -99,6 +129,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             discovery.running.collect { running -> _state.update { it.copy(discovering = running) } }
         }
+        viewModelScope.launch {
+            wear.watches.collect { list -> _state.update { it.copy(btWatches = list) } }
+        }
+        viewModelScope.launch {
+            wear.unavailable.collect { reason -> _state.update { it.copy(btUnavailable = reason) } }
+        }
+        // 시계에 도우미가 새로 설치/삭제되면 바로 다시 읽는다.
+        viewModelScope.launch { wear.changed.collect { refreshBluetooth() } }
         // RSA 키 생성은 느릴 수 있으니 미리 백그라운드에서 준비해 둔다.
         viewModelScope.launch(Dispatchers.IO) { runCatching { WatchAdb.get(app) } }
     }
@@ -107,11 +145,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- 검색
 
-    fun startDiscovery() = discovery.start()
-    fun stopDiscovery() = discovery.stop()
+    fun startDiscovery() {
+        discovery.start()
+        wear.start()
+        // 블루투스 시계는 연결/해제 알림이 따로 없어서 화면이 보이는 동안 주기적으로 다시 읽는다.
+        btPollJob?.cancel()
+        btPollJob = viewModelScope.launch {
+            while (isActive) {
+                refreshBluetoothNow()
+                delay(BT_POLL_MS)
+            }
+        }
+    }
+
+    fun stopDiscovery() {
+        discovery.stop()
+        wear.stop()
+        btPollJob?.cancel()
+    }
+
     fun refreshDiscovery() {
         autoTried.clear()
         discovery.restart()
+        refreshBluetooth()
+    }
+
+    private fun refreshBluetooth() {
+        viewModelScope.launch { refreshBluetoothNow() }
+    }
+
+    /** 블루투스 시계 목록을 읽고, 도우미가 있는 시계는 정보(모델, Android 버전)를 물어본다. */
+    private suspend fun refreshBluetoothNow() {
+        val list = wear.refresh()
+        val known = _state.value.btInfo
+        for (w in list) {
+            if (!w.hasHelper || w.nodeId in known) continue
+            val info = wear.ping(w.nodeId) ?: continue
+            _state.update { it.copy(btInfo = it.btInfo + (w.nodeId to info)) }
+        }
     }
 
     // ---------------------------------------------------------------- 입력 창
@@ -271,11 +342,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun install() {
+    fun install(via: Transport) = when (via) {
+        Transport.WIFI -> installWifi()
+        Transport.BLUETOOTH -> installBluetooth()
+    }
+
+    private fun installBluetooth() {
+        val s = _state.value
+        val apk = s.apk ?: return
+        val watch = s.btTarget ?: return
+        if (s.installing) return
+        _state.update { it.copy(install = InstallState.Uploading(0f), lastVia = Transport.BLUETOOTH) }
+        viewModelScope.launch {
+            val result = try {
+                wear.install(
+                    watch = watch,
+                    apk = apk,
+                    onProgress = { p ->
+                        _state.update {
+                            it.copy(install = if (p >= 1f) InstallState.Installing else InstallState.Uploading(p))
+                        }
+                    },
+                    onStage = { stage ->
+                        when (stage) {
+                            Protocol.STAGE_CONFIRM -> _state.update { it.copy(install = InstallState.WaitingConfirm) }
+                            Protocol.STAGE_INSTALLING -> _state.update { it.copy(install = InstallState.Installing) }
+                        }
+                    },
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "bluetooth install failed", e)
+                _state.update {
+                    it.copy(
+                        install = InstallState.Failed(
+                            title = "블루투스로 보내지 못했어요",
+                            detail = "시계가 폰 가까이 있고 블루투스로 연결돼 있는지 확인해 주세요. " +
+                                "시계 화면을 켜 두면 더 안정적이에요.",
+                            raw = e.message ?: e.javaClass.simpleName,
+                        ),
+                    )
+                }
+                refreshBluetooth()
+                return@launch
+            }
+            applyResult(apk, result)
+        }
+    }
+
+    private fun installWifi() {
         val s = _state.value
         val apk = s.apk ?: return
         if (s.connection !is ConnectionState.Connected) return
-        _state.update { it.copy(install = InstallState.Uploading(0f)) }
+        _state.update { it.copy(install = InstallState.Uploading(0f), lastVia = Transport.WIFI) }
         viewModelScope.launch {
             val result = try {
                 WatchInstaller(adb()).install(apk) { p ->
@@ -299,38 +417,88 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (lost) autoTried.clear()
                 return@launch
             }
-            _state.update {
-                it.copy(
-                    install = when (result) {
-                        InstallResult.Success -> InstallState.Succeeded(apk.label ?: apk.packageName ?: apk.displayName)
-                        is InstallResult.Failure -> InstallState.Failed(
-                            title = "설치에 실패했어요",
-                            detail = result.explanation,
-                            raw = result.raw,
-                        )
-                    },
-                )
-            }
+            applyResult(apk, result)
+        }
+    }
+
+    private fun applyResult(apk: ApkFile, result: InstallResult) {
+        _state.update {
+            it.copy(
+                install = when (result) {
+                    InstallResult.Success -> InstallState.Succeeded(apk.label ?: apk.packageName ?: apk.displayName)
+                    is InstallResult.Failure -> InstallState.Failed(
+                        title = "설치에 실패했어요",
+                        detail = result.explanation,
+                        raw = result.raw,
+                    )
+                },
+            )
         }
     }
 
     /** 설치한 앱을 시계에서 바로 실행 */
     fun launchOnWatch() {
-        val pkg = _state.value.apk?.packageName ?: return
+        val s = _state.value
+        val pkg = s.apk?.packageName ?: return
         if (!pkg.matches(Regex("[A-Za-z0-9_.]+"))) return // 셸 명령에 들어가므로 패키지 이름 형식만 허용
         viewModelScope.launch {
             runCatching {
-                adb().exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+                val watch = s.btTarget
+                if (s.lastVia == Transport.BLUETOOTH && watch != null) {
+                    wear.launch(watch.nodeId, pkg)
+                } else {
+                    adb().exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+                }
             }.onFailure { Log.w(TAG, "launch failed", it) }
+        }
+    }
+
+    // ---------------------------------------------------------------- 시계 도우미
+
+    /**
+     * Wi-Fi(ADB) 로 연결된 시계에 "워치 설치 도우미" 를 설치한다. (블루투스 설치를 위해 처음 한 번)
+     * 도우미는 이 앱 안에 assets/wear-helper.apk 로 들어 있다.
+     */
+    fun installHelper() {
+        val s = _state.value
+        if (s.connection !is ConnectionState.Connected || s.helperBusy || s.installing) return
+        _state.update { it.copy(helperBusy = true, helperMessage = null) }
+        viewModelScope.launch {
+            val message = try {
+                val app = getApplication<Application>()
+                val file = withContext(Dispatchers.IO) {
+                    File(app.cacheDir, "helper/wear-helper.apk").also { f ->
+                        f.parentFile?.mkdirs()
+                        app.assets.open(HELPER_ASSET).use { input -> f.outputStream().use { input.copyTo(it) } }
+                    }
+                }
+                val helper = ApkFile.fromFile(app, file, HELPER_ASSET)
+                when (val r = WatchInstaller(adb()).install(helper) {}) {
+                    InstallResult.Success -> "도우미를 설치했어요! 이제 Wi-Fi 없이 블루투스로도 설치할 수 있어요."
+                    is InstallResult.Failure -> "도우미 설치에 실패했어요. ${r.explanation}"
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "helper install failed", e)
+                "도우미 설치 중 오류가 났어요: ${e.message ?: e.javaClass.simpleName}"
+            }
+            _state.update { it.copy(helperBusy = false, helperMessage = message, btInfo = emptyMap()) }
+            // 시계가 새 도우미를 폰에 알리는 데 몇 초 걸린다.
+            repeat(3) {
+                delay(2_000)
+                refreshBluetoothNow()
+            }
         }
     }
 
     override fun onCleared() {
         discovery.stop()
+        wear.stop()
     }
 
     companion object {
         private const val TAG = "MainViewModel"
+        private const val HELPER_ASSET = "wear-helper.apk"
+        private const val BT_POLL_MS = 10_000L
         private const val KEY_PAIRED = "paired"
         private const val KEY_LAST_HOST = "last_host"
     }

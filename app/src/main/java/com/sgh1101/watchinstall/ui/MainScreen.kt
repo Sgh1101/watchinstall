@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sgh1101.watchinstall.adb.FoundService
+import com.sgh1101.watchinstall.bt.BtWatch
 import com.sgh1101.watchinstall.install.ApkFile
 import java.util.Locale
 
@@ -96,6 +99,7 @@ fun MainScreen(vm: MainViewModel) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { BluetoothCard(state, vm) }
             item { ConnectionCard(state, vm) }
             item {
                 ApkCard(
@@ -121,11 +125,94 @@ fun MainScreen(vm: MainViewModel) {
     }
 }
 
-// -------------------------------------------------------------------- 1. 연결
+// -------------------------------------------------------------------- 1-a. 블루투스
+
+@Composable
+private fun BluetoothCard(state: UiState, vm: MainViewModel) {
+    SectionCard(step = 1, title = "블루투스 시계 (자동 인식)", icon = Icons.Default.Bluetooth) {
+        val reason = state.btUnavailable
+        when {
+            reason != null -> StatusLine(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, reason)
+
+            state.btWatches.isEmpty() -> Text(
+                "폰과 블루투스로 연결된 시계가 없어요. Galaxy Wearable 앱에서 시계가 연결돼 있는지 확인해 주세요.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            else -> state.btWatches.forEach { w -> BtWatchRow(w, state) }
+        }
+
+        val needsHelper = state.btWatches.isNotEmpty() && state.btTarget == null
+        if (needsHelper) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "블루투스로 설치하려면 시계에 \"워치 설치 도우미\" 를 처음 한 번 설치해야 해요. " +
+                    "아래 Wi-Fi 무선 디버깅으로 연결한 뒤 \"도우미 설치\" 를 눌러 주세요.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        state.helperMessage?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium)
+        }
+
+        if (state.isConnected) {
+            Spacer(Modifier.height(8.dp))
+            val label = if (state.btTarget != null) "도우미 다시 설치 (Wi-Fi)" else "도우미 설치 (Wi-Fi)"
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (state.btTarget != null) {
+                    OutlinedButton(onClick = vm::installHelper, enabled = !state.helperBusy) { Text(label) }
+                } else {
+                    Button(onClick = vm::installHelper, enabled = !state.helperBusy) { Text(label) }
+                }
+                if (state.helperBusy) {
+                    Spacer(Modifier.width(10.dp))
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BtWatchRow(watch: BtWatch, state: UiState) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Watch, contentDescription = null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(watch.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            val info = state.btInfo[watch.nodeId]
+            Text(
+                buildString {
+                    append(if (watch.hasHelper) "도우미 준비됨" else "도우미 앱 없음")
+                    if (info != null && info.androidVersion.isNotEmpty()) {
+                        append(" · Android ${info.androidVersion}")
+                        info.sdk?.let { append(" (API $it)") }
+                    }
+                    if (!watch.nearby) append(" · 블루투스 직접 연결 아님")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (watch.hasHelper) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (watch.hasHelper) {
+            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+        }
+    }
+}
+
+// -------------------------------------------------------------------- 1-b. Wi-Fi
 
 @Composable
 private fun ConnectionCard(state: UiState, vm: MainViewModel) {
-    SectionCard(step = 1, title = "시계 연결", icon = Icons.Default.Watch) {
+    SectionCard(step = null, title = "Wi-Fi 무선 디버깅 (선택)", icon = Icons.Default.Wifi) {
         when (val c = state.connection) {
             is ConnectionState.Connected -> {
                 StatusLine(Icons.Default.CheckCircle, MaterialTheme.colorScheme.tertiary, "${c.info.model} 연결됨")
@@ -241,7 +328,7 @@ private fun ApkCard(state: UiState, onPick: () -> Unit) {
             state.apkError != null ->
                 StatusLine(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, state.apkError)
 
-            apk != null -> ApkDetails(apk, watchSdk = (state.connection as? ConnectionState.Connected)?.info?.sdk)
+            apk != null -> ApkDetails(apk, watchSdk = state.watchSdk)
 
             else -> Text(
                 "시계에 설치할 APK 를 골라 주세요. 파일 관리자에서 APK 를 \"공유 → 워치 설치\" 로 보내도 돼요.",
@@ -291,12 +378,13 @@ private fun ApkDetails(apk: ApkFile, watchSdk: Int?) {
 // -------------------------------------------------------------------- 3. 설치
 
 @Composable
-private fun InstallCard(state: UiState, onInstall: () -> Unit, onLaunch: () -> Unit) {
+private fun InstallCard(state: UiState, onInstall: (Transport) -> Unit, onLaunch: () -> Unit) {
+    val bt = state.lastVia == Transport.BLUETOOTH
     SectionCard(step = 3, title = "설치", icon = Icons.Default.InstallMobile) {
         when (val i = state.install) {
             InstallState.Idle -> Text(
                 when {
-                    !state.isConnected -> "먼저 시계를 연결해 주세요."
+                    !state.isConnected && state.btTarget == null -> "먼저 시계를 연결해 주세요. (블루투스 도우미 또는 Wi-Fi)"
                     state.apk == null -> "설치할 APK 를 골라 주세요."
                     else -> "준비됐어요!"
                 },
@@ -304,9 +392,23 @@ private fun InstallCard(state: UiState, onInstall: () -> Unit, onLaunch: () -> U
             )
 
             is InstallState.Uploading -> {
-                Text("시계로 보내는 중… ${(i.progress * 100).toInt()}%")
+                Text((if (bt) "블루투스로 보내는 중… " else "시계로 보내는 중… ") + "${(i.progress * 100).toInt()}%")
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(progress = { i.progress }, modifier = Modifier.fillMaxWidth())
+                if (bt) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "블루투스는 Wi-Fi 보다 느려서 큰 앱은 몇 분 걸릴 수 있어요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            InstallState.WaitingConfirm -> {
+                StatusLine(Icons.Default.Watch, MaterialTheme.colorScheme.primary, "시계 화면에서 \"설치\" 를 눌러 주세요.")
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
             InstallState.Installing -> {
@@ -338,8 +440,32 @@ private fun InstallCard(state: UiState, onInstall: () -> Unit, onLaunch: () -> U
             }
         }
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onInstall, enabled = state.canInstall, modifier = Modifier.fillMaxWidth()) {
-            Text("시계에 설치")
+        val btWatch = state.btTarget
+        if (btWatch != null) {
+            Button(
+                onClick = { onInstall(Transport.BLUETOOTH) },
+                enabled = state.canInstallBt,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("블루투스로 설치 (${btWatch.name})") }
+        }
+        if (state.isConnected) {
+            if (btWatch != null) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { onInstall(Transport.WIFI) },
+                    enabled = state.canInstallWifi,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Wi-Fi로 설치 (더 빠름)") }
+            } else {
+                Button(
+                    onClick = { onInstall(Transport.WIFI) },
+                    enabled = state.canInstallWifi,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Wi-Fi로 설치") }
+            }
+        }
+        if (btWatch == null && !state.isConnected) {
+            Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) { Text("시계에 설치") }
         }
     }
 }
@@ -367,6 +493,12 @@ private fun HelpCard(initiallyExpanded: Boolean) {
                     HelpStep(3, "시계를 이 폰과 같은 Wi-Fi 에 연결해요. (설정 → 연결 → Wi-Fi)")
                     HelpStep(4, "무선 디버깅 → \"새 기기 페어링\" 을 누르면 6자리 코드가 나와요. 이 앱에 시계가 나타나면 \"페어링\" 을 눌러 코드를 입력해요.")
                     HelpStep(5, "페어링이 끝나면 자동으로 연결돼요. 다음부터는 무선 디버깅만 켜 두면 바로 연결돼요.")
+                    HorizontalDivider()
+                    Text("블루투스로 설치하기", style = MaterialTheme.typography.titleSmall)
+                    HelpStep(1, "위처럼 Wi-Fi 로 한 번 연결한 뒤 \"도우미 설치\" 를 눌러 시계에 \"워치 설치 도우미\" 를 넣어요.")
+                    HelpStep(2, "그다음부터는 Wi-Fi·무선 디버깅 없이, Galaxy Wearable 로 연결된 시계를 자동으로 찾아요.")
+                    HelpStep(3, "\"블루투스로 설치\" 를 누르면 시계에 받는 화면이 열리고, 다 받으면 시계에서 \"설치\" 를 눌러요.")
+                    HelpStep(4, "처음에는 시계가 \"알 수 없는 앱 설치\" 허용을 물어볼 수 있어요. 도우미 앱에 허용해 주세요.")
                     HorizontalDivider()
                     Text(
                         "팁: 설치하는 동안 시계 화면을 켜 두세요. 시계 화면이 꺼지면 Wi-Fi 가 꺼져서 연결이 끊길 수 있어요. " +
@@ -460,7 +592,7 @@ private fun AddressDialogView(
 // -------------------------------------------------------------------- 공통
 
 @Composable
-private fun SectionCard(step: Int, title: String, icon: ImageVector, content: @Composable () -> Unit) {
+private fun SectionCard(step: Int?, title: String, icon: ImageVector, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -469,7 +601,7 @@ private fun SectionCard(step: Int, title: String, icon: ImageVector, content: @C
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
-                Text("$step. $title", style = MaterialTheme.typography.titleMedium)
+                Text(if (step != null) "$step. $title" else title, style = MaterialTheme.typography.titleMedium)
             }
             Spacer(Modifier.height(10.dp))
             content()

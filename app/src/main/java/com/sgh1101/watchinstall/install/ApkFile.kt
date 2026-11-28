@@ -44,6 +44,11 @@ data class ApkFile(
                 requireNotNull(input) { "파일을 열 수 없어요." }
                 target.outputStream().use { input.copyTo(it) }
             }
+            fromFile(context, target, name)
+        }
+
+        /** 앱 안에 있는 파일(예: 내장된 시계 도우미 APK)에서 정보를 읽는다. */
+        suspend fun fromFile(context: Context, target: File, name: String): ApkFile = withContext(Dispatchers.IO) {
             require(target.length() > 0) { "빈 파일이에요." }
             require(isZip(target)) {
                 if (name.endsWith(".apks", true) || name.endsWith(".xapk", true) || name.endsWith(".apkm", true)) {

@@ -45,6 +45,17 @@ android {
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val bundle = tasks.register<BundleWearHelperTask>("bundle${name}WearHelper") {
+            dependsOn(":wear:assembleRelease")
+            apkDir.set(project(":wear").layout.buildDirectory.dir("outputs/apk/release"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(bundle, BundleWearHelperTask::outputDir)
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
@@ -72,5 +83,33 @@ dependencies {
     // ADB 키용 자체 서명 인증서 생성
     implementation(libs.bouncycastle.pkix)
 
+    // 블루투스: 시계 자동 인식 + 시계 도우미 앱으로 APK 전송 (Wear OS Data Layer)
+    implementation(libs.play.services.wearable)
+    implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.wear.remote.interactions)
+    implementation(libs.androidx.concurrent.futures)
+
     testImplementation(libs.junit)
+}
+
+/**
+ * 시계 도우미 APK(:wear 의 release 빌드)를 폰 앱 assets/wear-helper.apk 로 넣는다.
+ * 폰 앱이 Wi-Fi(ADB) 로 연결됐을 때 이 APK 를 시계에 한 번 설치해 두면, 그다음부터 블루투스로 설치할 수 있다.
+ */
+abstract class BundleWearHelperTask : DefaultTask() {
+    @get:InputDirectory
+    abstract val apkDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        val apk = apkDir.get().asFile.listFiles { f -> f.extension == "apk" }?.singleOrNull()
+            ?: throw GradleException("시계 도우미 APK 를 찾을 수 없어요: ${apkDir.get().asFile}")
+        apk.copyTo(File(out, "wear-helper.apk"), overwrite = true)
+    }
 }

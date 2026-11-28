@@ -20,3 +20,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "watchinstall"
 include(":app")
+include(":wear")
