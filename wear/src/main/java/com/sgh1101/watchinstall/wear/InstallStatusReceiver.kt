@@ -25,23 +25,23 @@ class InstallStatusReceiver : BroadcastReceiver() {
                 if (confirm != null) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(confirm)
-                    InstallStatus.set("시계 화면에서 설치를 확인해 주세요.")
+                    InstallStatus.set(InstallStatus.Phase.CONFIRM, "시계 화면에서 '설치'를 눌러 주세요.")
                     send(context, phoneNodeId, WatchStatus.Confirm)
                 } else {
-                    InstallStatus.set("설치 확인 창을 열 수 없어요.")
+                    InstallStatus.set(InstallStatus.Phase.FAILED, "설치 확인 창을 열 수 없어요.")
                     send(context, phoneNodeId, WatchStatus.Failure("NO_CONFIRM_INTENT", "설치 확인 창을 열 수 없어요."))
                 }
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
-                InstallStatus.set("설치가 끝났어요!")
+                InstallStatus.set(InstallStatus.Phase.SUCCESS, "설치가 끝났어요!")
                 send(context, phoneNodeId, WatchStatus.Success)
             }
 
             else -> {
                 // 메시지 앞부분의 INSTALL_FAILED_... 같은 코드를 꺼낸다. 없으면 상태 번호를 쓴다.
                 val code = Regex("[A-Z][A-Z0-9_]{5,}").find(message)?.value ?: "STATUS_$status"
-                InstallStatus.set("설치에 실패했어요 ($code)")
+                InstallStatus.set(InstallStatus.Phase.FAILED, "설치에 실패했어요\n($code)")
                 send(context, phoneNodeId, WatchStatus.Failure(code, message))
             }
         }

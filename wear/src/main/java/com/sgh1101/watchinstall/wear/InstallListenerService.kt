@@ -22,7 +22,7 @@ class InstallListenerService : WearableListenerService() {
         val size = WearProtocol.parseInstallPath(channel.path) ?: return
         val phoneNodeId = channel.nodeId
         Log.i(TAG, "channel opened, size=$size")
-        InstallStatus.set("폰에서 앱을 받는 중…")
+        InstallStatus.set(InstallStatus.Phase.RECEIVING, "폰에서 앱을 받는 중…")
 
         scope.launch {
             val channelClient = Wearable.getChannelClient(this@InstallListenerService)
@@ -35,7 +35,7 @@ class InstallListenerService : WearableListenerService() {
                     PackageInstallHelper.install(this@InstallListenerService, input, size, phoneNodeId)
                 }
                 // 여기서부터는 InstallStatusReceiver 가 결과를 보낸다.
-                InstallStatus.set("설치를 준비하는 중…")
+                InstallStatus.set(InstallStatus.Phase.INSTALLING, "시계에서 설치를 준비하는 중…")
             } catch (e: Exception) {
                 Log.w(TAG, "install failed", e)
                 val code = when (e) {
@@ -47,7 +47,7 @@ class InstallListenerService : WearableListenerService() {
                         "시계에서 이 앱의 '알 수 없는 앱 설치'가 허용되지 않았어요."
                     else -> "폰에서 받는 중 오류가 났어요. 다시 시도해 주세요."
                 }
-                InstallStatus.set(text)
+                InstallStatus.set(InstallStatus.Phase.FAILED, text)
                 messageClient.sendMessage(
                     phoneNodeId,
                     WearProtocol.PATH_RESULT,

@@ -6,10 +6,16 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** 시계 화면에 보여 줄 현재 상태 (같은 프로세스 안에서만 공유) */
 object InstallStatus {
-    private val _text = MutableStateFlow("폰에서 앱을 보내면 여기서 설치를 도와드려요.")
-    val text: StateFlow<String> = _text.asStateFlow()
+    enum class Phase { IDLE, RECEIVING, CONFIRM, INSTALLING, SUCCESS, FAILED }
 
-    fun set(message: String) {
-        _text.value = message
+    data class State(val phase: Phase, val message: String)
+
+    private val _state = MutableStateFlow(
+        State(Phase.IDLE, "폰에서 앱을 보내면\n여기서 설치를 도와드려요."),
+    )
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    fun set(phase: Phase, message: String) {
+        _state.value = State(phase, message)
     }
 }
