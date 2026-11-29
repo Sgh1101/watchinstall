@@ -85,6 +85,12 @@ object InstallErrors {
             "패키지 검증(Play 프로텍트 등)에서 거부됐어요.",
         "INSTALL_FAILED_DEPRECATED_SDK_VERSION" to
             "targetSdk 가 너무 낮아서 설치가 막혔어요. targetSdk 를 올려서 다시 빌드해 주세요.",
+        "UNKNOWN_SOURCES_NOT_ALLOWED" to
+            "시계에서 워치 설치 도우미의 '알 수 없는 앱 설치' 권한이 허용되지 않았어요. 시계 설정에서 허용한 뒤 다시 시도해 주세요.",
+        "RECEIVE_FAILED" to
+            "폰에서 시계로 APK 를 받는 중 오류가 났어요. 다시 시도해 주세요.",
+        "NO_CONFIRM_INTENT" to
+            "시계에서 설치 확인 창을 열지 못했어요.",
         "INSTALL_FAILED_MISSING_SPLIT" to
             "분할 APK 중 일부만 설치하려고 했어요. 전체 APK(universal APK)로 빌드해 주세요.",
     )

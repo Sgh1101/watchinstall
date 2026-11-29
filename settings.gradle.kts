@@ -19,4 +19,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "watchinstall"
-include(":app")
+include(":app", ":wear", ":protocol")

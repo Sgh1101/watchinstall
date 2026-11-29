@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 폰 앱이 이 기능으로 시계 도우미를 찾는다. WearProtocol.CAPABILITY 와 같아야 함. -->
+    <string-array name="android_wear_capabilities">
+        <item>watchinstall_installer</item>
+    </string-array>
+</resources>

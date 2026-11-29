@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.sgh1101.watchinstall.adb.FoundService
 import com.sgh1101.watchinstall.adb.WatchAdb
 import com.sgh1101.watchinstall.adb.WatchDiscovery
+import com.sgh1101.watchinstall.bluetooth.WatchTransfer
 import com.sgh1101.watchinstall.install.ApkFile
 import com.sgh1101.watchinstall.install.InstallResult
 import com.sgh1101.watchinstall.install.WatchInfo
@@ -45,6 +46,8 @@ sealed interface InstallState {
     data object Idle : InstallState
     data class Uploading(val progress: Float) : InstallState
     data object Installing : InstallState
+    /** 시계에서 설치 확인 창이 떠서 사용자가 누르기를 기다리는 중 */
+    data object WaitingWatchConfirm : InstallState
     data class Succeeded(val appName: String) : InstallState
     data class Failed(val title: String, val detail: String?, val raw: String?) : InstallState
 }
@@ -69,18 +72,25 @@ data class UiState(
     val apkLoading: Boolean = false,
     val apkError: String? = null,
     val install: InstallState = InstallState.Idle,
+    /** 시계 도우미 앱이 보이는지. null 이면 아직 확인 중. */
+    val helperReady: Boolean? = null,
 ) {
     val pairingServices get() = services.filter { it.kind == FoundService.Kind.PAIRING }
     val connectServices get() = services.filter { it.kind == FoundService.Kind.CONNECT }
     val isConnected get() = connection is ConnectionState.Connected
     val canInstall get() = isConnected && apk != null &&
-        install !is InstallState.Uploading && install !is InstallState.Installing
+        install !is InstallState.Uploading && install !is InstallState.Installing &&
+        install !is InstallState.WaitingWatchConfirm
+    val canInstallBluetooth get() = helperReady == true && apk != null && !installBusy
+    private val installBusy get() = install is InstallState.Uploading ||
+        install is InstallState.Installing || install is InstallState.WaitingWatchConfirm
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("watchinstall", Context.MODE_PRIVATE)
     private val discovery = WatchDiscovery(app)
+    private val watchTransfer = WatchTransfer(app)
 
     private val _state = MutableStateFlow(UiState(pairedBefore = prefs.getBoolean(KEY_PAIRED, false)))
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -99,6 +109,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             discovery.running.collect { running -> _state.update { it.copy(discovering = running) } }
         }
+        checkHelper()
         // RSA 키 생성은 느릴 수 있으니 미리 백그라운드에서 준비해 둔다.
         viewModelScope.launch(Dispatchers.IO) { runCatching { WatchAdb.get(app) } }
     }
@@ -112,6 +123,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshDiscovery() {
         autoTried.clear()
         discovery.restart()
+        checkHelper()
+    }
+
+    /** 같은 블루투스(Wear) 연결 안에 시계 도우미 앱이 있는지 확인 */
+    fun checkHelper() {
+        viewModelScope.launch {
+            val ready = runCatching { watchTransfer.findHelperNode() != null }.getOrDefault(false)
+            _state.update { it.copy(helperReady = ready) }
+        }
     }
 
     // ---------------------------------------------------------------- 입력 창
@@ -307,6 +327,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             title = "설치에 실패했어요",
                             detail = result.explanation,
                             raw = result.raw,
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    /** 블루투스(Wear Data Layer)로 시계 도우미 앱에 보내서 설치 */
+    fun installViaBluetooth() {
+        val apk = _state.value.apk ?: return
+        if (!_state.value.canInstallBluetooth) return
+        _state.update { it.copy(install = InstallState.Uploading(0f)) }
+        viewModelScope.launch {
+            val result = try {
+                watchTransfer.install(
+                    apk = apk,
+                    onProgress = { p ->
+                        _state.update {
+                            it.copy(install = if (p >= 1f) InstallState.Installing else InstallState.Uploading(p))
+                        }
+                    },
+                    onConfirmNeeded = {
+                        _state.update { it.copy(install = InstallState.WaitingWatchConfirm) }
+                    },
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "bluetooth install failed", e)
+                _state.update {
+                    it.copy(
+                        install = InstallState.Failed(
+                            title = "블루투스 설치에 실패했어요",
+                            detail = e.message ?: "알 수 없는 오류",
+                            raw = null,
+                        ),
+                    )
+                }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    install = when (result) {
+                        InstallResult.Success -> InstallState.Succeeded(apk.label ?: apk.packageName ?: apk.displayName)
+                        is InstallResult.Failure -> InstallState.Failed(
+                            title = "설치에 실패했어요",
+                            detail = result.explanation,
+                            raw = result.raw.ifBlank { null },
                         )
                     },
                 )

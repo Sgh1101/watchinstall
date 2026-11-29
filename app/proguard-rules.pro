@@ -8,3 +8,11 @@
 -dontwarn org.bouncycastle.**
 
 -dontwarn javax.naming.**
+
+# Wearable Data Layer (블루투스로 시계 도우미 앱에 APK 보내기) 공개 API 보존
+-keep class com.google.android.gms.wearable.** { *; }
+-keep interface com.google.android.gms.wearable.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-keep class com.google.android.gms.common.api.** { *; }
+-keep class com.google.android.gms.internal.wearable.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod

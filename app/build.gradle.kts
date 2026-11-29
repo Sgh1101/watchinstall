@@ -65,6 +65,10 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
 
+    // 블루투스(Wear Data Layer)로 시계 도우미 앱에 APK 보내기
+    implementation(libs.play.services.wearable)
+    implementation(project(":protocol"))
+
     // ADB 프로토콜 (무선 디버깅 페어링 + TLS 연결)
     implementation(libs.libadb.android)
     // 페어링에 필요한 TLS 1.3 keying material export 지원

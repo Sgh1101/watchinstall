@@ -26,21 +26,22 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
 
-      - name: Build APK
-        run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Build APKs (phone + watch helper)
+        run: ./gradlew --no-daemon :app:assembleRelease :wear:assembleRelease
 
-      - name: Rename APK
+      - name: Collect APKs
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/watchinstall.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/watchinstall-phone.apk
+          cp wear/build/outputs/apk/release/wear-release.apk dist/watchinstall-watch-helper.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: watchinstall-apk
-          path: dist/watchinstall.apk
+          name: watchinstall-apks
+          path: dist/*.apk
 
       - name: Publish release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/watchinstall.apk
+          files: dist/*.apk

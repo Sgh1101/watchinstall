@@ -105,7 +105,14 @@ fun MainScreen(vm: MainViewModel) {
                     },
                 )
             }
-            item { InstallCard(state, onInstall = vm::install, onLaunch = vm::launchOnWatch) }
+            item {
+                InstallCard(
+                    state,
+                    onInstallBluetooth = vm::installViaBluetooth,
+                    onInstall = vm::install,
+                    onLaunch = vm::launchOnWatch,
+                )
+            }
             item { HelpCard(initiallyExpanded = !state.pairedBefore) }
         }
     }
@@ -291,7 +298,12 @@ private fun ApkDetails(apk: ApkFile, watchSdk: Int?) {
 // -------------------------------------------------------------------- 3. 설치
 
 @Composable
-private fun InstallCard(state: UiState, onInstall: () -> Unit, onLaunch: () -> Unit) {
+private fun InstallCard(
+    state: UiState,
+    onInstallBluetooth: () -> Unit,
+    onInstall: () -> Unit,
+    onLaunch: () -> Unit,
+) {
     SectionCard(step = 3, title = "설치", icon = Icons.Default.InstallMobile) {
         when (val i = state.install) {
             InstallState.Idle -> Text(
@@ -321,6 +333,12 @@ private fun InstallCard(state: UiState, onInstall: () -> Unit, onLaunch: () -> U
                 OutlinedButton(onClick = onLaunch) { Text("시계에서 실행") }
             }
 
+            InstallState.WaitingWatchConfirm -> {
+                StatusLine(Icons.Default.Watch, MaterialTheme.colorScheme.primary, "시계 화면에서 '설치'를 눌러 주세요")
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
             is InstallState.Failed -> {
                 StatusLine(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, i.title)
                 i.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -338,8 +356,20 @@ private fun InstallCard(state: UiState, onInstall: () -> Unit, onLaunch: () -> U
             }
         }
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onInstall, enabled = state.canInstall, modifier = Modifier.fillMaxWidth()) {
-            Text("시계에 설치")
+        if (state.helperReady == false) {
+            Text(
+                "블루투스 설치는 시계에 도우미 앱이 있어야 해요. 아래 '처음 설정하기'를 참고하세요.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        Button(onClick = onInstallBluetooth, enabled = state.canInstallBluetooth, modifier = Modifier.fillMaxWidth()) {
+            Text("블루투스로 설치")
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onInstall, enabled = state.canInstall, modifier = Modifier.fillMaxWidth()) {
+            Text("Wi-Fi(무선 디버깅)로 설치")
         }
     }
 }
@@ -367,6 +397,7 @@ private fun HelpCard(initiallyExpanded: Boolean) {
                     HelpStep(3, "시계를 이 폰과 같은 Wi-Fi 에 연결해요. (설정 → 연결 → Wi-Fi)")
                     HelpStep(4, "무선 디버깅 → \"새 기기 페어링\" 을 누르면 6자리 코드가 나와요. 이 앱에 시계가 나타나면 \"페어링\" 을 눌러 코드를 입력해요.")
                     HelpStep(5, "페어링이 끝나면 자동으로 연결돼요. 다음부터는 무선 디버깅만 켜 두면 바로 연결돼요.")
+                    HelpStep(6, "블루투스로 설치하려면 시계에 '워치 설치 도우미'를 한 번 설치해야 해요. 도우미 APK를 고르고 'Wi-Fi(무선 디버깅)로 설치'를 한 번 하면 돼요. 이후에는 블루투스로만 설치할 수 있어요.")
                     HorizontalDivider()
                     Text(
                         "팁: 설치하는 동안 시계 화면을 켜 두세요. 시계 화면이 꺼지면 Wi-Fi 가 꺼져서 연결이 끊길 수 있어요. " +
