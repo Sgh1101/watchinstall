@@ -85,7 +85,19 @@ private val CardShape = RoundedCornerShape(24.dp)
 private val TileShape = RoundedCornerShape(16.dp)
 private val PillShape = RoundedCornerShape(50)
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** 화면에서 일어나는 동작. 화면을 ViewModel 없이도 그릴 수 있게 분리해 둔다. */
+data class MainActions(
+    val refresh: () -> Unit = {},
+    val pickApk: () -> Unit = {},
+    val openPair: (FoundService?) -> Unit = {},
+    val openConnect: () -> Unit = {},
+    val connect: (FoundService) -> Unit = {},
+    val disconnect: () -> Unit = {},
+    val installBluetooth: () -> Unit = {},
+    val installWifi: () -> Unit = {},
+    val launchOnWatch: () -> Unit = {},
+)
+
 @Composable
 fun MainScreen(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -94,6 +106,37 @@ fun MainScreen(vm: MainViewModel) {
         uri?.let(vm::selectApk)
     }
 
+    MainContent(
+        state,
+        MainActions(
+            refresh = vm::refreshDiscovery,
+            pickApk = {
+                pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
+            },
+            openPair = vm::openPairDialog,
+            openConnect = vm::openConnectDialog,
+            connect = { vm.connect(it) },
+            disconnect = vm::disconnect,
+            installBluetooth = vm::installViaBluetooth,
+            installWifi = vm::install,
+            launchOnWatch = vm::launchOnWatch,
+        ),
+    )
+
+    state.dialog?.let { dialog ->
+        AddressDialogView(
+            dialog = dialog,
+            pairing = state.pairing,
+            onDismiss = vm::dismissDialog,
+            onPair = vm::pair,
+            onConnect = vm::connectManual,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainContent(state: UiState, actions: MainActions) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
@@ -110,7 +153,7 @@ fun MainScreen(vm: MainViewModel) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = vm::refreshDiscovery) {
+                    IconButton(onClick = actions.refresh) {
                         Icon(Icons.Default.Refresh, contentDescription = "시계 다시 찾기")
                     }
                 },
@@ -129,35 +172,18 @@ fun MainScreen(vm: MainViewModel) {
         ) {
             item { HeroCard(state) }
             item { StepRail(done = listOf(state.isConnected, state.apk != null, state.install is InstallState.Succeeded)) }
-            item { ConnectionCard(state, vm) }
-            item {
-                ApkCard(
-                    state = state,
-                    onPick = {
-                        pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
-                    },
-                )
-            }
+            item { ConnectionCard(state, actions) }
+            item { ApkCard(state, onPick = actions.pickApk) }
             item {
                 InstallCard(
                     state,
-                    onInstallBluetooth = vm::installViaBluetooth,
-                    onInstall = vm::install,
-                    onLaunch = vm::launchOnWatch,
+                    onInstallBluetooth = actions.installBluetooth,
+                    onInstall = actions.installWifi,
+                    onLaunch = actions.launchOnWatch,
                 )
             }
             item { HelpCard(initiallyExpanded = !state.pairedBefore) }
         }
-    }
-
-    state.dialog?.let { dialog ->
-        AddressDialogView(
-            dialog = dialog,
-            pairing = state.pairing,
-            onDismiss = vm::dismissDialog,
-            onPair = vm::pair,
-            onConnect = vm::connectManual,
-        )
     }
 }
 
@@ -284,14 +310,14 @@ private fun StepRail(done: List<Boolean>) {
 // -------------------------------------------------------------------- 1. 연결
 
 @Composable
-private fun ConnectionCard(state: UiState, vm: MainViewModel) {
+private fun ConnectionCard(state: UiState, actions: MainActions) {
     SectionCard(step = 1, title = "시계 연결", done = state.isConnected) {
-        ConnectionContent(state, vm)
+        ConnectionContent(state, actions)
     }
 }
 
 @Composable
-private fun ConnectionContent(state: UiState, vm: MainViewModel) {
+private fun ConnectionContent(state: UiState, actions: MainActions) {
     val c = state.connection
     if (c is ConnectionState.Connected) {
         Text(
@@ -303,7 +329,7 @@ private fun ConnectionContent(state: UiState, vm: MainViewModel) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(14.dp))
-        OutlinedButton(onClick = vm::disconnect, shape = RoundedCornerShape(14.dp)) { Text("연결 끊기") }
+        OutlinedButton(onClick = actions.disconnect, shape = RoundedCornerShape(14.dp)) { Text("연결 끊기") }
         return
     }
 
@@ -333,7 +359,7 @@ private fun ConnectionContent(state: UiState, vm: MainViewModel) {
         Spacer(Modifier.height(16.dp))
         GroupLabel("페어링 대기 중")
         state.pairingServices.forEach { s ->
-            DeviceRow(s, actionLabel = "페어링") { vm.openPairDialog(s) }
+            DeviceRow(s, actionLabel = "페어링") { actions.openPair(s) }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -342,7 +368,7 @@ private fun ConnectionContent(state: UiState, vm: MainViewModel) {
         Spacer(Modifier.height(16.dp))
         GroupLabel("무선 디버깅이 켜진 시계")
         state.connectServices.forEach { s ->
-            DeviceRow(s, actionLabel = "연결") { vm.connect(s) }
+            DeviceRow(s, actionLabel = "연결") { actions.connect(s) }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -362,10 +388,10 @@ private fun ConnectionContent(state: UiState, vm: MainViewModel) {
 
     Spacer(Modifier.height(16.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FilledTonalButton(onClick = { vm.openPairDialog(null) }, shape = RoundedCornerShape(14.dp)) {
+        FilledTonalButton(onClick = { actions.openPair(null) }, shape = RoundedCornerShape(14.dp)) {
             Text("코드로 페어링")
         }
-        OutlinedButton(onClick = vm::openConnectDialog, shape = RoundedCornerShape(14.dp)) {
+        OutlinedButton(onClick = actions.openConnect, shape = RoundedCornerShape(14.dp)) {
             Text("IP로 연결")
         }
     }

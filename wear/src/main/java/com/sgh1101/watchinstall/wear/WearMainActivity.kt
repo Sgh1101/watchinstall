@@ -40,7 +40,8 @@ class WearMainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                WearHelperScreen()
+                val status by InstallStatus.state.collectAsState()
+                WearHelperScreen(status)
             }
         }
     }
@@ -53,9 +54,7 @@ private val Failure = Color(0xFFFF8A80)
 private val Muted = Color(0xFFB8BEC8)
 
 @Composable
-private fun WearHelperScreen() {
-    val status by InstallStatus.state.collectAsState()
-
+internal fun WearHelperScreen(status: InstallStatus.State) {
     val (icon, color, title) = when (status.phase) {
         InstallStatus.Phase.IDLE -> Triple(Icons.Default.Watch, Accent, "설치 도우미")
         InstallStatus.Phase.RECEIVING -> Triple(Icons.Default.Download, Accent, "받는 중")
